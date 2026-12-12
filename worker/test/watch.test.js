@@ -5,10 +5,11 @@ import { pick, parse, INSTANT, DIGEST, SLOTS } from "../src/sources.js";
 import { fakeD1 } from "./d1.js";
 
 const rss = (...ids) => `<rss>${ids.map((i) => `<item><title>글 ${i}</title><link>https://x/${i}</link><guid>${i}</guid><description><![CDATA[<p>본문 ${i}. 둘째]]></description></item>`).join("")}</rss>`;
-const CYCLE = SLOTS.length * 60_000, FIRST_INSTANT = SLOTS.findIndex((s) => s[0].mode === "instant");
+const CYCLE = SLOTS.length * 60_000;
 const cycleStart = Math.floor(Date.UTC(2026, 10, 14, 1) / CYCLE) * CYCLE;
 const at = (minute) => new Date(cycleStart + minute * 60_000); // 10시 전후 KST (무음 아님)
-const OPENAI = FIRST_INSTANT + 1; // 즉시 알림 1번(OpenAI)
+const slot = (id) => SLOTS.findIndex(([s]) => s.id === id);
+const CLAUDE_CODE = slot("claude-code"), GEEKNEWS = slot("geeknews");
 
 let env, sent, feed, tgOk, realFetch;
 beforeEach(() => {
@@ -26,114 +27,119 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = realFetch; });
 const rows = (sql) => env.DB.raw.prepare(sql).all();
 
-test("출처를 시간 경계와 관계없이 균등하게 순환하고, 유튜브 채널은 한 칸을 나눠 쓴다", () => {
-  assert.equal(SLOTS.length, 14);
-  const yt = SLOTS.find((s) => s[0].group === "youtube");
-  assert.equal(yt.length, 4);
-  const n = SLOTS.length * yt.length, counts = {};
-  for (let m = 0; m < n; m++) { const name = pick(new Date(Date.UTC(2026, 10, 14, 2) + (m - 7) * 60_000)).name; counts[name] = (counts[name] || 0) + 1; }
-  for (const src of [...DIGEST, ...INSTANT]) assert.equal(counts[src.name], src.group ? 1 : yt.length, src.name);
-  const solo = INSTANT.filter((src) => !src.group);
-  assert.deepEqual(solo.map((src, i) => pick(at(FIRST_INSTANT + i)).name), solo.map((src) => src.name));
+test("공식 블로그는 제외하고 AI 기사 9분, 유튜브 18분으로 순환한다", () => {
+  assert.equal(SLOTS.length, 18);
+  assert.ok(SLOTS.every((s) => s.length === 1));
+  const fastNews = new Set(["aitimes", "geeknews", "hn", "pytorchkr"]);
+  const excluded = ["anthropic", "openai", "gemini"];
+  const start = Date.UTC(2026, 10, 14, 1, 53);
+  const occurrences = new Map();
+  for (let minute = 0; minute < 24 * 60; minute++) {
+    const { id } = pick(new Date(start + minute * 60_000));
+    assert.ok(!excluded.includes(id), id);
+    if (!occurrences.has(id)) occurrences.set(id, []);
+    occurrences.get(id).push(minute);
+  }
+  for (const { id } of [...INSTANT, ...DIGEST]) {
+    const hits = occurrences.get(id);
+    const gap = fastNews.has(id) ? 9 : 18;
+    assert.equal(hits?.length, 1440 / gap, id);
+    assert.ok(hits.slice(1).every((t, i) => t - hits[i] === gap), id);
+  }
+  assert.equal([...occurrences.keys()].filter((id) => id.startsWith("yt-")).length, 4);
 });
 
 test("첫 실행은 기록만, 다음 차례에 새 글만 버튼과 함께 보낸다", async () => {
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(sent.length, 0);
   assert.equal(rows("SELECT * FROM seen").length, 1);
 
   feed = rss("b", "a", "b").replaceAll("<title>글 b</title>", "<title>New model b</title>").replaceAll("본문 b. 둘째", "Body b. Second"); // 같은 글이 두 번 나와도 한 번만
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /<b>New model b<\/b>\n\nBody b\.\n/); // 영어 글: 요약 실패 → 원문 첫 문장
   assert.equal(sent[0].disable_notification, false);
-  const key = await alertKey("OpenAI 공식 블로그", "b");
+  const key = await alertKey("Claude Code 릴리스", "b");
   assert.equal(sent[0].reply_markup.inline_keyboard[0][0].callback_data, `u:${key}`);
   assert.deepEqual(rows("SELECT key, url FROM alerts").map((r) => ({ ...r })), [{ key, url: "https://x/b" }]);
 
-  await watch(env, at(OPENAI)); // 이미 보낸 글은 다시 보내지 않는다
+  await watch(env, at(CLAUDE_CODE)); // 이미 보낸 글은 다시 보내지 않는다
   assert.equal(sent.length, 1);
   assert.equal(rows("SELECT * FROM runs").length, 3);
 });
 
 test("보내기 실패한 글은 기록하지 않고 1시간 뒤 다시 시도한다", async () => {
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   feed = rss("b", "a"); tgOk = false;
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(rows("SELECT * FROM seen WHERE id = 'b'").length, 0);
   assert.equal(rows("SELECT * FROM retry").length, 1);
   tgOk = true;
   const before = sent.length; // 실패한 시도도 sent에 남는다
-  await watch(env, at(OPENAI + 14)); // 14분 뒤 OpenAI 차례: 아직 대기 중 → 건너뜀
+  await watch(env, at(CLAUDE_CODE + SLOTS.length)); // 다음 차례: 아직 대기 중 → 건너뜀
   assert.equal(sent.length, before);
-  await watch(env, at(OPENAI + 70)); // 70분 뒤 같은 차례: 다시 시도
+  await watch(env, at(CLAUDE_CODE + 4 * SLOTS.length)); // 72분 뒤 같은 차례: 다시 시도
   assert.equal(sent.length, before + 1);
   assert.equal(rows("SELECT * FROM retry").length, 0);
   assert.equal(rows("SELECT * FROM seen WHERE id = 'b'").length, 1);
 });
 
 test("한 번에 3건까지만 알리고 넘친 글은 잃지 않게 아침 요약 대기열로", async () => {
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   feed = rss("1", "2", "3", "4", "5", "a");
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(sent.length, 3);
   assert.deepEqual(rows("SELECT id FROM queue ORDER BY id").map((r) => r.id), ["4", "5"]);
   assert.equal(rows("SELECT new_items FROM runs").at(-1).new_items, 5);
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(sent.length, 3);
 });
 
 test("23~08시 KST는 모든 출처를 알림 없이 대기열에, 낮에는 아침 요약 출처도 즉시 알림", async () => {
   const night = (m) => new Date(Math.floor(Date.UTC(2026, 10, 14, 15) / CYCLE) * CYCLE + m * 60_000); // 00시 전후 KST
-  await watch(env, night(1)); // GeekNews 첫 실행
-  await watch(env, night(OPENAI));
+  await watch(env, night(GEEKNEWS)); // GeekNews 첫 실행
+  await watch(env, night(CLAUDE_CODE));
   feed = rss("b", "a");
-  await watch(env, night(1));
-  await watch(env, night(OPENAI)); // 즉시 알림 출처도 밤에는 대기열
+  await watch(env, night(GEEKNEWS));
+  await watch(env, night(CLAUDE_CODE)); // 즉시 알림 출처도 밤에는 대기열
   assert.equal(sent.length, 0);
   assert.deepEqual(rows("SELECT source, id FROM queue ORDER BY source").map((r) => ({ ...r })),
-    [{ source: "GeekNews", id: "b" }, { source: "OpenAI 공식 블로그", id: "b" }]);
-  await watch(env, night(1));
+    [{ source: "Claude Code 릴리스", id: "b" }, { source: "GeekNews", id: "b" }]);
+  await watch(env, night(GEEKNEWS));
   assert.equal(rows("SELECT * FROM queue").length, 2);
   feed = rss("c", "b", "a");
-  await watch(env, at(1)); // 낮: GeekNews도 바로 보낸다
+  await watch(env, at(GEEKNEWS)); // 낮: GeekNews도 바로 보낸다
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /\[GeekNews\]/);
   assert.doesNotMatch(sent[0].text, /본문 c/); // 한국어 글은 요약 없이 제목·링크만
 });
 
 test("주간 리포트로 아침 요약에 옮긴 출처는 낮에도 대기열", async () => {
-  await watch(env, at(OPENAI));
-  env.DB.raw.prepare("INSERT INTO settings VALUES ('OpenAI 공식 블로그', 'digest', '2026-11-14T00:00:00Z')").run();
+  await watch(env, at(CLAUDE_CODE));
+  env.DB.raw.prepare("INSERT INTO settings VALUES ('Claude Code 릴리스', 'digest', '2026-11-14T00:00:00Z')").run();
   feed = rss("b", "a");
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(sent.length, 0);
   assert.equal(rows("SELECT * FROM queue").length, 1);
 });
 
 test("읽기 실패는 health에 쌓이고 성공하면 지워진다", async () => {
   feed = 429;
-  await watch(env, at(OPENAI));
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(rows("SELECT fails FROM health")[0].fails, 2);
   feed = rss("a");
-  await watch(env, at(OPENAI));
+  await watch(env, at(CLAUDE_CODE));
   assert.equal(rows("SELECT * FROM health").length, 0);
 });
 
-test("Anthropic: 목록에서 주소를 뽑고, 새 글 제목은 글 페이지에서", async () => {
-  const items = parse(INSTANT[0], '<a href="/news/claude-x">x</a><a href="/news/claude-x">x</a><a href="/news/b-2">');
+test("기존 Anthropic 파서는 중복 경로를 제거한다 (운영 순환에서는 제외)", () => {
+  const items = parse({ type: "anthropic" }, '<a href="/news/claude-x">x</a><a href="/news/claude-x">x</a><a href="/news/b-2">');
   assert.deepEqual(items.map((i) => i.id), ["https://www.anthropic.com/news/claude-x", "https://www.anthropic.com/news/b-2"]);
-  feed = '<a href="/news/old">';
-  await watch(env, at(FIRST_INSTANT)); // Anthropic
-  feed = '<a href="/news/new-model"><a href="/news/old"><meta property="og:title" content="New &amp; Model">';
-  await watch(env, at(FIRST_INSTANT)); // Anthropic
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /<b>New &amp; Model<\/b>/);
 });
 
 test("제외된 글뿐인 첫 피드도 기준점을 남겨 다음 정식 릴리스를 보낸다", async () => {
-  const codex = at(FIRST_INSTANT + 6);
+  const codex = at(slot("codex"));
   feed = rss("a-alpha");
   await watch(env, codex);
   assert.equal(sent.length, 0);
@@ -144,7 +150,7 @@ test("제외된 글뿐인 첫 피드도 기준점을 남겨 다음 정식 릴리
 });
 
 test("유튜브: 키는 헤더로만, 리디렉션 금지, 실패 기록에 예외 원문(키)이 남지 않는다", async () => {
-  const yt = SLOTS.findIndex((s) => s[0].group === "youtube");
+  const yt = slot("yt-aiscene");
   env.YT_KEY = "SECRET";
   let init;
   globalThis.fetch = async (url, i) => { init = i; assert.doesNotMatch(String(url), /SECRET/); throw new TypeError("bad header SECRET"); };
@@ -153,12 +159,12 @@ test("유튜브: 키는 헤더로만, 리디렉션 금지, 실패 기록에 예�
   assert.equal(init.redirect, "manual");
   assert.deepEqual(rows("SELECT last_error FROM health").map((r) => r.last_error), ["요청 실패 (TypeError)"]);
   globalThis.fetch = async () => new Response("", { status: 403 });
-  await watch(env, at(yt + SLOTS.length)); // 다음 채널
+  await watch(env, at(slot("yt-teddynote"))); // 다음 채널
   assert.ok(rows("SELECT last_error FROM health").some((r) => r.last_error === "HTTP 403"));
 });
 
 test("유튜브 새 영상은 Gemini 없이 제목만으로 즉시 알림", async () => {
-  const yt = SLOTS.findIndex((s) => s[0].group === "youtube"), same = SLOTS.length * 4; // 같은 채널이 다시 오는 간격
+  const yt = slot("yt-aiscene"), same = SLOTS.length; // 같은 채널이 다시 오는 간격
   env.YT_KEY = "k"; env.GEMINI_API_KEY = "g";
   const vids = (...ids) => JSON.stringify({ items: ids.map((v) => ({ snippet: { title: `영상 ${v}`, resourceId: { videoId: v } } })) });
   const tgFetch = globalThis.fetch, gemini = [];
@@ -214,7 +220,7 @@ test("JSON 출처가 상한보다 크면 잘린 JSON을 파싱하지 않고 읽�
       controller.close();
     },
   });
-  await watch(env, at(0));
+  await watch(env, at(slot("hn")));
   assert.match(rows("SELECT last_error FROM health")[0].last_error, /상한/);
 });
 

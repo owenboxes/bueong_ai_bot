@@ -72,7 +72,7 @@ test("weekly → outbox → 매분 cron이 버튼까지 보내고, 오래된 run
 });
 
 test("「그렇게 해줘」를 누르면 그 출처의 새 글이 즉시 알림 대신 아침 요약 대기열로 간다", async () => {
-  const i = "openai", turnIndex = INSTANT.findIndex((s) => s.id === i);
+  const i = "claude-code", turnIndex = SLOTS.findIndex(([s]) => s.id === i);
   const press = (data, id) => ({ update_id: id, callback_query: { id: "cq", data, from: { id: 1 }, message: { chat: { id: 1, type: "private" } } } });
   assert.equal((await handleUpdate(press(`k:${i}`, 50), env)).text, "그대로 둘게요");
   assert.equal(rows("SELECT * FROM settings").length, 0);
@@ -80,9 +80,9 @@ test("「그렇게 해줘」를 누르면 그 출처의 새 글이 즉시 알림
   assert.match((await handleUpdate(press("w:999", 52), env)).text, /오래된 알림/);
   assert.match((await handleUpdate(press("w:__proto__", 53), env)).text, /오래된 알림/);
 
-  const turn = new Date(Math.ceil(SUN.getTime() / (SLOTS.length * 60_000)) * SLOTS.length * 60_000 + (SLOTS.findIndex((s) => s[0].mode === "instant") + turnIndex) * 60_000); // OpenAI 차례인 분
-  put("INSERT INTO seen VALUES ('OpenAI 공식 블로그', 'a', ?)", DAY_AGO);
+  const turn = new Date(Math.ceil(SUN.getTime() / (SLOTS.length * 60_000)) * SLOTS.length * 60_000 + turnIndex * 60_000); // Claude Code 차례인 분
+  put("INSERT INTO seen VALUES ('Claude Code 릴리스', 'a', ?)", DAY_AGO);
   await watch(env, turn);
   assert.equal(sent.length, 0);
-  assert.deepEqual(rows("SELECT source, id FROM queue"), [{ source: "OpenAI 공식 블로그", id: "new" }]);
+  assert.deepEqual(rows("SELECT source, id FROM queue"), [{ source: "Claude Code 릴리스", id: "new" }]);
 });
