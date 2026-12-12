@@ -24,7 +24,11 @@ Worker 하나 (`worker/src/index.js`):
 ### 감시 순환 (2026-12-12 조정)
 
 - 공식 블로그(Anthropic, OpenAI, Google Gemini)는 별도 브리핑에서 받아 운영 감시에서 제외한다. 버전 릴리스는 그대로 확인한다.
-- 분당 출처 하나를 유지한다. AI타임스·GeekNews·Hacker News·PyTorch KR는 각 9분, 유튜브는 채널당 18분, 릴리스·GitHub·arXiv는 각 18분 간격으로 확인한다. 요약·야간 대기열 설정은 그대로 유지한다.
+- 분당 출처 하나와 cron 3개를 유지한다. AI타임스·GeekNews·Hacker News·PyTorch KR는 각 9분, 기존 유튜브 네 곳과 Claude Code·Codex·Python SDK는 각 18분, 새 유튜브 세 곳(Latent Space·AI Engineer·노마드 코더)과 GitHub·arXiv·TypeScript SDK는 각 36분 간격이다.
+- 매일 감시 1,440회, 아침 요약 1회, 일요일 주간 리포트 1회다. YouTube `playlistItems.list`는 1단위씩 부엉에서 하루 440단위, 프로젝트 기본 일반 할당량 10,000단위의 4.4%다. 계정의 다른 작업이 쓰는 할당량과 실제 Cron CPU/D1은 대시보드에서 배포 후 확인해야 한다.
+- 유튜브는 즉시 알림 및 아침 분류에서 Gemini 입력에 포함하지 않는다. 노마드 코더는 AI 관련 제목만. 야간 대기열 설정은 유지한다.
+- Gemini는 Google AI Studio에서 **결제가 연결되지 않은 Free 프로젝트**임을 확인하고 실제 RPM/TPM/RPD를 확인한 뒤에만 `GEMINI_FREE_DAILY_LIMIT`을 켠다(미설정/잘못된 값은 0, 설정 가능 1–10). 부엉의 즉시 요약·아침 분류·사용자 링크 요약은 이 예산과 60초당 1회 제한을 공유한다. Google의 태평양 시간 날짜가 바뀌면 일일 예산도 바뀐다. 한도, D1 오류, Gemini 오류 시 요청을 늘리지 않고 제목·원문으로 대체한다. 이 설정은 Google Cloud의 실제 요금제를 바꾸거나 확인하지 않는다.
+- 배포 전 운영 D1에 `schema.sql` 끝의 `CREATE TABLE IF NOT EXISTS gemini_budget` 문만 적용한다. 이 테이블이 없더라도 Gemini만 비활성화되고 뉴스 알림은 계속된다. 테스트 DB와 운영 DB는 별개다.
 - 아래는 변경 전 설계 기록이다.
 - 매분 순환 칸 14개(아침 요약 6 + 즉시 알림 7 + 유튜브 즉시 알림 1칸(채널 4개가 나눠 씀))를 차례로 하나씩: (1970년부터 센 분) % 14번. 출처마다 14분 간격, 유튜브 채널마다 약 56분. 유튜브는 Gemini 요약 없이 제목만 (2026-11-15 국내 출처 AI타임스·PyTorch KR, 유튜브 4채널 추가)
 - 요약: 한국어 글은 제목·링크만, 다른 언어(한글 30% 미만)면 Gemini 요약. 아침 요약은 분야(CATEGORIES)별 → 중요도 순 (2026-11-15)

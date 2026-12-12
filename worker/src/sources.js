@@ -19,9 +19,13 @@ export const INSTANT = [
     ["yt-teddynote", "테디노트", "UCt2wAAXgm87ACiQnDHQEW6Q"],
     ["yt-jocoding", "조코딩", "UCQNE2JmbasNYbjGAcuBiRRg"],
     ["yt-gussi", "시민개발자 구씨", "UCDLlMjELbrJdETmSiAB68AA"],
-  ].map(([key, who, id]) => ({
+    ["yt-latent", "Latent Space", "UCxBcwypKK-W3GHd_RZ9FZrQ"],
+    ["yt-aiengineer", "AI Engineer", "UCLKPca3kwwd-B59HNr-_lvA"],
+    ["yt-nomad", "노마드 코더", "UCUpJs89fSBXNolQGOYKn0YQ",
+      "\\b(AI|LLMs?|GPT|MCP|Codex|Claude|Gemini|Cursor|OpenAI|Anthropic|Copilot|agents?|agentic)\\b|에이전트|클로드|제미나이|코덱스|바이브 코딩|인공지능"],
+  ].map(([key, who, id, include]) => ({
     // 키는 주소가 아니라 헤더로 (주소는 오류·로그에 남을 수 있다). 20건: 56분 사이 밀려도 놓치지 않게, fields로 작게
-    id: key, name: `유튜브 · ${who}`, type: "youtube", max: 32 * 1024,
+    id: key, name: `유튜브 · ${who}`, type: "youtube", max: 16 * 1024, include,
     url: `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=20&playlistId=UU${id.slice(2)}`
       + "&fields=items(snippet(title,resourceId(videoId)))",
     headers: (env) => {
@@ -57,11 +61,13 @@ export const DIGEST = [
 // 모든 출처 (낮에는 아침 요약 출처도 즉시 알림이라 주간 리포트 버튼은 전체에서 고른다. id는 바꾸지 말 것)
 export const ALL = [...INSTANT, ...DIGEST];
 
-// 분당 출처 1개는 유지한다. AI 기사/커뮤니티 4개는 9분 간격, 유튜브 각 채널 및 나머지는 18분 간격.
+// 분당 출처 1개. 뉴스 9분, 기존 유튜브 18분, 새 채널 3곳과 양보한 슬롯은 36분 간격.
 const sourceById = new Map(ALL.map((source) => [source.id, source]));
 const cycle = [
   "aitimes", "yt-aiscene", "geeknews", "claude-code", "hn", "yt-teddynote", "pytorchkr", "sdk-py", "github",
-  "aitimes", "yt-jocoding", "geeknews", "sdk-ts", "hn", "yt-gussi", "pytorchkr", "codex", "arxiv",
+  "aitimes", "yt-jocoding", "geeknews", "sdk-ts", "hn", "yt-gussi", "pytorchkr", "codex", "yt-latent",
+  "aitimes", "yt-aiscene", "geeknews", "claude-code", "hn", "yt-teddynote", "pytorchkr", "sdk-py", "yt-aiengineer",
+  "aitimes", "yt-jocoding", "geeknews", "yt-nomad", "hn", "yt-gussi", "pytorchkr", "codex", "arxiv",
 ];
 // SLOTS의 기존 배열 형태를 유지한다. 각 채널이 독립 슬롯을 갖는다.
 export const SLOTS = cycle.map((id) => {

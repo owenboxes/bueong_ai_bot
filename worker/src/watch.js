@@ -150,7 +150,7 @@ export async function watch(env, now = new Date(), persona = "") {
         if (!it.title) await fillTitle(it);
         // 한국어 글은 제목·링크만, 다른 언어면 Gemini 요약 (사용자 결정 2026-11-15). 본문은 앞 2,000자 (토큰 대부분이 읽히는 본문)
         const body = stripHtml(it.summary).slice(0, SUMMARY_BODY);
-        const lines = isKorean(`${it.title} ${body}`) ? [] : await summarize(env, name, { ...it, summary: body }, persona);
+        const lines = src.type === "youtube" || isKorean(`${it.title} ${body}`) ? [] : await summarize(env, name, { ...it, summary: body }, persona);
         const key = await alertKey(name, it.id);
         await tg(env, "sendMessage", {
           chat_id: env.TG_CHAT_ID, parse_mode: "HTML", disable_web_page_preview: true,

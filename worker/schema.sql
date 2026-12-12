@@ -25,3 +25,6 @@ CREATE TABLE IF NOT EXISTS digests (batch TEXT PRIMARY KEY, html TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS likes (batch TEXT NOT NULL, i INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (batch, i));
 -- 출처별 설정 바꾸기 (주간 리포트 버튼). 없으면 sources.js 기본값
 CREATE TABLE IF NOT EXISTS settings (source TEXT PRIMARY KEY, mode TEXT NOT NULL, at TEXT NOT NULL);
+
+-- 무료 Gemini 로컬 호출 예산: 분당 한 번, 계정 요금제와 별개인 부엉 자체 상한.
+CREATE TABLE IF NOT EXISTS gemini_budget (id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL, used INTEGER NOT NULL, last_ms INTEGER NOT NULL);

@@ -27,8 +27,8 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = realFetch; });
 const rows = (sql) => env.DB.raw.prepare(sql).all();
 
-test("공식 블로그는 제외하고 AI 기사 9분, 유튜브 18분으로 순환한다", () => {
-  assert.equal(SLOTS.length, 18);
+test("공식 블로그를 제외하고 분당 하나, 유튜브 7채널·하루 440회로 순환한다", () => {
+  assert.equal(SLOTS.length, 36);
   assert.ok(SLOTS.every((s) => s.length === 1));
   const fastNews = new Set(["aitimes", "geeknews", "hn", "pytorchkr"]);
   const excluded = ["anthropic", "openai", "gemini"];
@@ -42,11 +42,13 @@ test("공식 블로그는 제외하고 AI 기사 9분, 유튜브 18분으로 순
   }
   for (const { id } of [...INSTANT, ...DIGEST]) {
     const hits = occurrences.get(id);
-    const gap = fastNews.has(id) ? 9 : 18;
+    const slower = ["github", "sdk-ts", "arxiv", "yt-latent", "yt-aiengineer", "yt-nomad"];
+    const gap = fastNews.has(id) ? 9 : slower.includes(id) ? 36 : 18;
     assert.equal(hits?.length, 1440 / gap, id);
     assert.ok(hits.slice(1).every((t, i) => t - hits[i] === gap), id);
   }
-  assert.equal([...occurrences.keys()].filter((id) => id.startsWith("yt-")).length, 4);
+  assert.equal([...occurrences.keys()].filter((id) => id.startsWith("yt-")).length, 7);
+  assert.equal([...occurrences].filter(([id]) => id.startsWith("yt-")).reduce((n, [, hits]) => n + hits.length, 0), 440);
 });
 
 test("첫 실행은 기록만, 다음 차례에 새 글만 버튼과 함께 보낸다", async () => {
@@ -165,8 +167,8 @@ test("유튜브: 키는 헤더로만, 리디렉션 금지, 실패 기록에 예�
 
 test("유튜브 새 영상은 Gemini 없이 제목만으로 즉시 알림", async () => {
   const yt = slot("yt-aiscene"), same = SLOTS.length; // 같은 채널이 다시 오는 간격
-  env.YT_KEY = "k"; env.GEMINI_API_KEY = "g";
-  const vids = (...ids) => JSON.stringify({ items: ids.map((v) => ({ snippet: { title: `영상 ${v}`, resourceId: { videoId: v } } })) });
+  env.YT_KEY = "k"; env.GEMINI_API_KEY = "g"; env.GEMINI_FREE_DAILY_LIMIT = "1";
+  const vids = (...ids) => JSON.stringify({ items: ids.map((v) => ({ snippet: { title: `New AI video ${v}`, resourceId: { videoId: v } } })) });
   const tgFetch = globalThis.fetch, gemini = [];
   globalThis.fetch = async (url, init) => {
     if (String(url).includes("generativelanguage")) gemini.push(url); // summarize가 예외를 삼키므로 끝난 뒤 건수로 본다
@@ -177,7 +179,7 @@ test("유튜브 새 영상은 Gemini 없이 제목만으로 즉시 알림", asyn
   feed = vids("b", "a");
   await watch(env, at(yt + same));
   assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /<b>영상 b<\/b>\n\n<a href="https:\/\/www\.youtube\.com\/watch\?v=b">/);
+  assert.match(sent[0].text, /<b>New AI video b<\/b>\n\n<a href="https:\/\/www\.youtube\.com\/watch\?v=b">/);
   assert.equal(gemini.length, 0);
 });
 
@@ -192,6 +194,9 @@ test("HN·GitHub JSON 파싱과 include/exclude", () => {
   assert.deepEqual(ytSrc.headers({ YT_KEY: "k" }), { "x-goog-api-key": "k" });
   assert.match(ytSrc.url, /playlistId=UUqjmg0AJYxGcLBgGKTsU2sQ&/);
   assert.doesNotMatch(ytSrc.url, /key=/);
+  const nomad = INSTANT.find((s) => s.id === "yt-nomad");
+  const clips = { items: ["Codex 에이전트 써보기", "추석 연휴 일상"].map((title, i) => ({ snippet: { title, resourceId: { videoId: String(i) } } })) };
+  assert.deepEqual(parse(nomad, JSON.stringify(clips)).map((it) => it.title), ["Codex 에이전트 써보기"]);
   assert.deepEqual(parse(ytSrc, JSON.stringify({ items: [{ snippet: { title: "에이전트 써보기", resourceId: { videoId: "abc" } } }] })),
     [{ id: "abc", title: "에이전트 써보기", url: "https://www.youtube.com/watch?v=abc", summary: "" }]);
   const kr = DIGEST.find((s) => s.type === "discourse");

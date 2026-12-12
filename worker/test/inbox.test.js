@@ -116,7 +116,7 @@ test("보낸 링크: 답은 바로, 응답 뒤에 페이지 제목과 한 줄을
     return new Response('<head><meta property="og:title" content="SDK &amp; 가이드"><meta name="description" content="설명"></head>');
   };
   const jobs = [];
-  const r = await handleUpdate(say("https://a.com/x https://b.com/y"), { ...env, GEMINI_API_KEY: "k" }, NOON, { later: (p) => jobs.push(p) });
+  const r = await handleUpdate(say("https://a.com/x https://b.com/y"), { ...env, GEMINI_API_KEY: "k", GEMINI_FREE_DAILY_LIMIT: "1" }, NOON, { later: (p) => jobs.push(p) });
   assert.match(r.text, /받았어요/);
   assert.equal(jobs.length, 1); // 첫 링크만
   await Promise.all(jobs);

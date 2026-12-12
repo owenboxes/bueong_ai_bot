@@ -15,6 +15,9 @@ import {
   LINK_FORMAT,
 } from "../src/gemini.js";
 
+import { fakeD1 } from "./d1.js";
+const enabled = (key = "secret-test-key") => ({ DB: fakeD1(), GEMINI_API_KEY: key, GEMINI_FREE_DAILY_LIMIT: "1" });
+
 const ITEM = {
   title: "v2.1.325",
   url: "https://example.com/v2.1.325",
@@ -49,7 +52,7 @@ test("정상 두 줄 응답을 반환하고 thought 파트는 제외한다", asy
   };
 
   const result = await summarize(
-    { GEMINI_API_KEY: "secret-test-key" },
+    enabled(),
     "Claude Code 릴리스",
     ITEM,
     "",
@@ -80,7 +83,7 @@ test("형식이 틀린 응답(1줄·화살표 누락·finishReason!=STOP)이면 
   // 1) 둘째 줄에 '→'가 없는 경우
   globalThis.fetch = async () => makeOkResponse([{ text: "한 줄 요약\n화살표 없음" }]);
   assert.deepEqual(
-    await summarize({ GEMINI_API_KEY: "secret-test-key" }, "출처", ITEM, "페르소나"),
+    await summarize(enabled(), "출처", ITEM, "페르소나"),
     ["Adds a new flag."],
   );
 
@@ -88,7 +91,7 @@ test("형식이 틀린 응답(1줄·화살표 누락·finishReason!=STOP)이면 
   globalThis.fetch = async () =>
     makeOkResponse([{ text: "중간에 잘린 문장\n→ 의미" }], "MAX_TOKENS");
   assert.deepEqual(
-    await summarize({ GEMINI_API_KEY: "secret-test-key" }, "출처", ITEM, "페르소나"),
+    await summarize(enabled(), "출처", ITEM, "페르소나"),
     ["Adds a new flag."],
   );
 
@@ -112,7 +115,7 @@ test("HTTP 429 오류 시 키를 노출하지 않고 로그를 남긴 뒤 원문
     new Response("Quota exceeded for key secret-test-key", { status: 429 });
 
   const result = await summarize(
-    { GEMINI_API_KEY: "secret-test-key" },
+    enabled(),
     "출처",
     ITEM,
     "페르소나",
@@ -177,7 +180,7 @@ test("rank: 정상 응답과 빠진 번호는 3등급으로 채운다", async (t
     ]);
   };
 
-  const result = await rank({ GEMINI_API_KEY: "secret-test-key" }, RANK_ITEMS, "", "");
+  const result = await rank(enabled(), RANK_ITEMS, "", "");
   assert.deepEqual(result, [
     [1, "핵심 소식이에요.", "모델·제품 발표"],
     [3, "", "기타"],
@@ -217,7 +220,7 @@ test("rank: 중복 번호나 bool tier는 전체 null을 반환하고 rank_faile
       },
     ]);
   assert.equal(
-    await rank({ GEMINI_API_KEY: "secret-test-key" }, RANK_ITEMS, "p", "pr"),
+    await rank(enabled(), RANK_ITEMS, "p", "pr"),
     null,
   );
 
@@ -225,7 +228,7 @@ test("rank: 중복 번호나 bool tier는 전체 null을 반환하고 rank_faile
   globalThis.fetch = async () =>
     makeOkResponse([{ text: JSON.stringify([{ i: 0, tier: true, line: "불리언" }]) }]);
   assert.equal(
-    await rank({ GEMINI_API_KEY: "secret-test-key" }, RANK_ITEMS, "p", "pr"),
+    await rank(enabled(), RANK_ITEMS, "p", "pr"),
     null,
   );
 
@@ -248,7 +251,7 @@ test("rank: 키가 없으면 fetch 없이 바로 null을 반환한다", async (t
   };
 
   assert.equal(await rank({}, RANK_ITEMS, "p", "pr"), null);
-  assert.equal(await rank({ GEMINI_API_KEY: "k" }, [], "p", "pr"), null);
+  assert.equal(await rank(enabled("k"), [], "p", "pr"), null);
   assert.equal(fetchCalled, false);
 });
 
@@ -284,7 +287,7 @@ test("summarizeLink: 정상 한 문장 요약과 프롬프트 주입 방지 지�
   };
 
   const res = await summarizeLink(
-    { GEMINI_API_KEY: "secret-test-key" },
+    enabled(),
     {
       url: "https://example.com/post",
       title: "Agent Patterns",
@@ -317,7 +320,7 @@ test("summarizeLink: 두 줄 응답 또는 200자 초과는 빈 문자열을 반
     makeOkResponse([{ text: "첫째 줄\n둘째 줄" }]);
   assert.equal(
     await summarizeLink(
-      { GEMINI_API_KEY: "k" },
+      enabled("k"),
       { url: "https://x", title: "T", description: "D" },
       "p",
     ),
@@ -328,7 +331,7 @@ test("summarizeLink: 두 줄 응답 또는 200자 초과는 빈 문자열을 반
     makeOkResponse([{ text: "가".repeat(201) }]);
   assert.equal(
     await summarizeLink(
-      { GEMINI_API_KEY: "k" },
+      enabled("k"),
       { url: "https://x", title: "T", description: "D" },
       "p",
     ),
@@ -355,7 +358,7 @@ test("summarizeLink: 제목과 설명이 모두 비면 fetch를 호출하지 않
 
   assert.equal(
     await summarizeLink(
-      { GEMINI_API_KEY: "k" },
+      enabled("k"),
       { url: "https://x", title: "   ", description: "" },
       "p",
     ),
@@ -379,7 +382,7 @@ test("summarizeLink: HTTP 429 오류 시 키를 노출하지 않고 link_summary
     new Response("Quota exceeded for secret-test-key", { status: 429 });
 
   const res = await summarizeLink(
-    { GEMINI_API_KEY: "secret-test-key" },
+    enabled(),
     { url: "https://x", title: "T", description: "" },
     "p",
   );
@@ -398,7 +401,7 @@ test("summarizeLink: Gemini에 링크 주소(쿼리 속 토큰)를 보내지 않
   t.after(() => { globalThis.fetch = realFetch; });
   let body = "";
   globalThis.fetch = async (url, init) => { body = init.body; return makeOkResponse([{ text: "한 줄" }]); };
-  await summarizeLink({ GEMINI_API_KEY: "k" }, { url: "https://a.com/x?token=SECRET123", title: "제목", description: "" }, "");
+  await summarizeLink(enabled("k"), { url: "https://a.com/x?token=SECRET123", title: "제목", description: "" }, "");
   assert.ok(body.length > 0);
   assert.ok(!body.includes("SECRET123"));
 });
