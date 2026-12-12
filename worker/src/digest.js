@@ -2,7 +2,7 @@
 // - prepare (cron 0 23 * * *, 08:00 KST): 대기열을 Gemini로 정렬해 보낼 메시지(outbox)와 전체 목록 페이지(digests)를 확정하고 대기열·고정 구역을 비운다
 // - sendOutbox (매분 cron): outbox를 이어 보낸다. 성공한 조각까지 진행도를 저장해 실패해도 다음 분에 이어 보낸다
 // 전체 목록은 공개 저장소 대신 D1에 두고 Worker 주소 /digest/<무작위 32자>로 보여준다 (비밀 링크)
-import { rank, CATEGORIES } from "./gemini.js";
+import { rank, CATEGORIES, isVideoSource } from "./gemini.js";
 import { renderList, safeHttpUrl } from "./page.js";
 import { tg } from "./telegram.js";
 import { toSheet } from "./sheet.js";
@@ -10,6 +10,7 @@ import { toSheet } from "./sheet.js";
 const TG_LIMIT = 4000; // 텔레그램 한도 4,096자보다 조금 여유
 const TITLE_MAX = 100, URL_MAX = 500; // 블록 하나가 TG_LIMIT를 넘지 않게 하는 상한 (요약 줄은 gemini.js가 200자로 자른다)
 const MAX_TRIES = 5; // 같은 조각이 5분 연속 실패하면 건너뛴다 (형식 오류 하나가 나머지를 영영 막지 않게)
+const VIDEO_PREVIEW_MAX = 5;
 const KEEP_DAYS = 35; // 전체 목록 페이지 보관 기간
 const PINNED = [["link", "📌 보내준 링크"], ["later", "🌙 자세히 보기로 한 글"]]; // 정렬 없이 항상 보여주는 구역
 
@@ -39,11 +40,18 @@ const listLink = (url) => (url ? `<a href="${url}">→ 전체 목록 보기</a>`
 export function build(items, ranks, listUrl, pinned = []) {
   if (!items.length && !pinned.length) return ["🦉 좋은 아침이에요.\n밤사이 새로 들어온 글은 없었어요. 오늘도 잘 다녀와요."];
   if (!items.length) return ["🦉 좋은 아침이에요.\n밤사이 새 글은 없었어요.", ...pinnedBlocks(pinned), "\n오늘도 잘 다녀와요."];
-  const blocks = [`🦉 좋은 아침이에요.\n밤사이 ${items.length}건이 들어왔어요. 중요한 것부터 볼게요.`];
+  const blocks = [`🦉 좋은 아침이에요.\n밤사이 ${items.length}건이 들어왔어요. ${ranks ? "중요한 것부터 볼게요." : "출처별로 모아뒀어요."}`];
   if (!ranks) { // 정렬 없이: 출처별 건수 + 전체 목록
     const counts = new Map();
     for (const it of items) counts.set(it.source, (counts.get(it.source) || 0) + 1);
-    blocks.push("오늘은 중요도 정렬을 못 했어요. 출처별로 모아뒀어요.", ...[...counts].map(([s, n]) => `• ${esc(s.slice(0, 40))} ${n}건`), listLink(listUrl));
+    blocks.push(...[...counts].map(([s, n]) => `• ${esc(s.slice(0, 40))} ${n}건`));
+    // items는 수집 시각 오름차순. 추가 조회 없이 최근 수집한 영상부터 최대 5개를 바로 연다.
+    const videos = [];
+    for (let i = items.length - 1; i >= 0 && videos.length < VIDEO_PREVIEW_MAX; i--) {
+      if (isVideoSource(items[i].source)) videos.push(items[i]);
+    }
+    if (videos.length) blocks.push("\n━ 📺 최근 유튜브", ...videos.map((it) => `• ${link(it)}`));
+    blocks.push(listLink(listUrl));
     return [...blocks, ...pinnedBlocks(pinned)];
   }
   // 분야별로 묶고 그 안에서 중요한 순 (1등급 ⭐). 텔레그램엔 1·2등급만, 3등급은 전체 목록 페이지에

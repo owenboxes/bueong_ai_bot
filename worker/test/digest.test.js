@@ -135,3 +135,36 @@ test("아침 요약 페이지 👍: 한 번만 기록·시트로, 페이지로 �
   assert.equal((await likeDigest(env, b, "-1")).status, 404);
   assert.match((await digestPage(env, b)).headers.get("content-security-policy"), /form-action 'self'/);
 });
+
+test("prepare: 유튜브만 있으면 Gemini 설정이 켜져 있어도 바로가기를 만든다", async () => {
+  env.GEMINI_API_KEY = "dummy";
+  env.GEMINI_FREE_DAILY_LIMIT = "10";
+  delete env.BASE_URL;
+  let external = 0;
+  globalThis.fetch = async () => { external++; throw new Error("unexpected fetch"); };
+  put("INSERT INTO queue VALUES (?, ?, ?, ?, ?)", "유튜브 · AI Engineer", "v", "Agent <Eval>", "https://www.youtube.com/watch?v=v", "2026-11-14T22:58:00.000Z");
+  await prepare(env, AM8);
+  const [box] = rows("SELECT messages FROM outbox");
+  assert.match(JSON.parse(box.messages).join("\n"), /<a href="https:\/\/www\.youtube\.com\/watch\?v=v">Agent &lt;Eval&gt;<\/a>/);
+  assert.equal(external, 0);
+});
+
+test("prepare: Gemini 없이 기사 건수와 최신 영상 최대 5개, 전체 목록은 모두 보존", async () => {
+  let external = 0;
+  globalThis.fetch = async () => { external++; throw new Error("unexpected fetch"); };
+  put("INSERT INTO queue VALUES (?, ?, ?, ?, ?)", "GeekNews", "a", "기사", "https://news.test/a", "2026-11-14T22:57:00.000Z");
+  for (let n = 1; n <= 7; n++) {
+    put("INSERT INTO queue VALUES (?, ?, ?, ?, ?)", "유튜브 · Latent Space", String(n), `영상 ${n}`, `https://www.youtube.com/watch?v=id${n}`, `2026-11-14T22:58:0${n}.000Z`);
+  }
+  await prepare(env, AM8);
+  const [box] = rows("SELECT messages FROM outbox");
+  const chunks = JSON.parse(box.messages);
+  assert.ok(chunks.every((m) => m.length <= 4000));
+  const text = chunks.join("\n");
+  assert.match(text, /GeekNews 1건/);
+  const ids = [...text.matchAll(/watch\?v=id(\d)/g)].map((m) => Number(m[1]));
+  assert.deepEqual(ids, [7, 6, 5, 4, 3]);
+  const [digest] = rows("SELECT data FROM digests");
+  assert.equal(JSON.parse(digest.data).items.length, 8);
+  assert.equal(external, 0);
+});
